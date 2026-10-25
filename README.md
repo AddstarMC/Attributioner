@@ -11,7 +11,7 @@ Attributioner is a Paper plugin that manages player attributes. It applies attri
 - `/attributioner regions` lists all regions and their configured attributes for quick debugging.
 - `/attributioner debug` toggles debug logging on or off.
 - `/attributioner info <player>` shows all custom attribute modifiers applied to the given player.
-- `/attributioner timed ...` applies a modifier directly to a player for a set number of seconds (see [Timed modifiers](#timed-modifiers)).
+- `/attributioner timed ...` applies one or more modifiers to a player, or to every online player, for a set number of seconds (see [Timed modifiers](#timed-modifiers)). It can run silently, for automated callers such as boosters (see [Automation](#automation)).
 - `/attributioner apply ...` and `/attributioner remove ...` add and remove modifiers on a player by hand (see [Manual modifiers](#manual-modifiers)).
 - Automatically monitors online players every second to detect WorldGuard region changes.
 
@@ -23,11 +23,12 @@ Attributioner is a Paper plugin that manages player attributes. It applies attri
 | `/attributioner debug` | Toggles debug logging. |
 | `/attributioner info <player>` | Shows all `attributioner-*` modifiers on a player. |
 | `/attributioner reload` | Reloads `config.yml`, cancels all timed modifiers and removes every `attributioner-*` modifier from online players. |
-| `/attributioner timed <player> <attribute> <amount> <operation> <seconds>` | Applies a modifier to a player and removes it after `<seconds>`. |
+| `/attributioner timed <player\|@a> <attribute> <amount> <operation> <seconds> [silent]` | Applies a modifier and removes it after `<seconds>`. |
+| `/attributioner timed <player\|@a> <attribute:amount:operation>[,...] <seconds> [silent]` | Applies several modifiers at once and removes each after `<seconds>`. |
 | `/attributioner apply <player> <attribute> <amount> <operation>` | Applies a modifier to a player until it is removed. |
-| `/attributioner remove <player> <attribute\|all>` | Removes the manual and timed modifiers for one attribute, or all of them, from a player. |
+| `/attributioner remove <player\|@a> <attribute\|all>` | Removes the manual and timed modifiers for one attribute, or all of them, from a player or from every online player. |
 
-Running `/attributioner` with no arguments, or with an unknown subcommand, lists every subcommand and its syntax. All commands can be run from the console and over RCON. Tab completion is available for subcommands, player names, attributes and operations.
+Running `/attributioner` with no arguments, or with an unknown subcommand, lists every subcommand and its syntax. All commands can be run from the console and over RCON. Tab completion is available for subcommands, player names, `@a`, attributes (including inside an `attribute:amount:operation` list), operations and `silent`.
 
 ## Permissions
 
@@ -40,19 +41,36 @@ Running `/attributioner` with no arguments, or with an unknown subcommand, lists
 ## Timed modifiers
 
 ```
-/attributioner timed <player> <attribute> <amount> <operation> <seconds>
+/attributioner timed <player|@a> <attribute> <amount> <operation> <seconds> [silent]
+/attributioner timed <player|@a> <attribute:amount:operation>[,<attribute:amount:operation>...] <seconds> [silent]
+
 /attributioner timed add5tar scale -0.5 ADD_SCALAR 20
+/attributioner timed @a movement_speed:0.2:MULTIPLY_SCALAR_1,jump_strength:0.1:ADD_NUMBER 5 silent
 ```
 
 - `<player>` must be online and is matched by exact name.
+- `@a` targets every online player except those in a world listed in `timed-all-excluded-worlds` (see [Configuration](#configuration)). It can't clash with a player name, since names can't contain `@`. If nobody is online, or everyone online is in an excluded world, the command does nothing and is not treated as an error. A player who moves into an excluded world keeps any modifier they already have until it times out.
 - `<attribute>` is looked up in Paper's attribute registry and accepts either `scale` or `minecraft:scale`.
 - `<amount>` is any finite number.
 - `<operation>` is one of `ADD_NUMBER`, `ADD_SCALAR` or `MULTIPLY_SCALAR_1`.
 - `<seconds>` is a whole number greater than 0.
+- `silent`, as the last argument, suppresses the success message. Errors such as an unknown attribute, an offline player or a bad number are still reported.
 
-The modifier uses the key `attributioner-timed:<attribute>` (for example `attributioner-timed:scale`) and is removed by a scheduled task once the time is up. Running the command again for the same player and attribute replaces the existing modifier and restarts the timer, so repeated triggers extend the effect rather than stacking. Different attributes have independent timers.
+The second form takes a comma-separated list of `attribute:amount:operation` entries with no spaces. Namespaced attributes work there too (`minecraft:scale:0.5:ADD_SCALAR`). Every entry is checked before anything is applied, so if one entry is bad the error is reported and no modifier is applied to anyone. Listing the same attribute twice is an error.
 
-Pending timers are cancelled when the player quits, on `/attributioner reload`, when the plugin is disabled, and by `/attributioner remove`. Because the key is under the `attributioner-` prefix, the existing join, quit and reload cleanup also removes it, so a crash part way through a timer can't leave a player modified after they rejoin.
+Each attribute in either form behaves the same way. The modifier uses the key `attributioner-timed:<attribute>` (for example `attributioner-timed:scale`) and is removed once the time is up. Running the command again for the same player and attribute replaces the existing modifier and restarts the timer, so repeated triggers extend the effect rather than stacking. Different attributes have independent timers.
+
+Expiry times are kept in memory and checked by a single task that runs once per tick, rather than a scheduled task per modifier. Pending timers are cancelled when the player quits, on `/attributioner reload`, when the plugin is disabled, and by `/attributioner remove`. Because the key is under the `attributioner-` prefix, the existing join, quit and reload cleanup also removes it, so a crash part way through a timer can't leave a player modified after they rejoin.
+
+### Automation
+
+`timed` is built to be re-run on a short loop by another plugin or a bot, for example a booster that should hold an attribute on every player while it is active. Run the command every 2 seconds with a 5 second duration and `silent`:
+
+```
+attributioner timed @a block_break_speed:0.4:ADD_SCALAR 5 silent
+```
+
+Each run replaces the modifier and restarts its 5 second timer, so it stays on while the loop runs and drops off about 5 seconds after the loop stops or the player leaves. Players in an excluded world (such as a lobby) don't receive it. To run it per player instead, use the player's name in place of `@a`.
 
 ## Manual modifiers
 
@@ -65,7 +83,7 @@ Pending timers are cancelled when the player quits, on `/attributioner reload`, 
 
 `apply` takes the same arguments as `timed`, without `<seconds>`. The modifier uses the key `attributioner-manual:<attribute>` and stays until it is removed. Applying the same attribute again replaces the existing manual modifier rather than stacking.
 
-`remove` removes the player's manual and timed modifiers for the given attribute and cancels any pending timer for it. `all` does the same for every attribute. Region modifiers are never touched by `remove`, since they are managed by the region tracking. Tab completion for `remove` only suggests attributes the player currently has manual or timed modifiers on.
+`remove` removes the player's manual and timed modifiers for the given attribute and cancels any pending timer for it. `all` does the same for every attribute. With `@a` in place of a player name it does this for every online player; `timed-all-excluded-worlds` is not applied to `remove`. Region modifiers are never touched by `remove`, since they are managed by the region tracking. Tab completion for `remove` only suggests attributes the player currently has manual or timed modifiers on.
 
 Manual and timed modifiers have separate keys, so a manual and a timed modifier on the same attribute both apply at once. Manual modifiers are not persistent: like every `attributioner-*` modifier, they are removed when the player quits or joins and on `/attributioner reload`.
 
@@ -84,6 +102,8 @@ The resulting JAR will be placed in `build/libs/`.
 Example `config.yml`:
 
 ```yaml
+timed-all-excluded-worlds:
+  - hclobby
 regions:
   low_gravity_zone:
     gravity:
@@ -94,6 +114,8 @@ regions:
       amount: 0.1
       operation: MULTIPLY_SCALAR_1
 ```
+
+`timed-all-excluded-worlds` lists worlds whose players are skipped by `/attributioner timed @a`. Names are matched case-insensitively. It defaults to an empty list (`[]`), and `/attributioner reload` picks up changes.
 
 Each key under `regions` corresponds to a WorldGuard region by ID. Attribute names are looked up in Paper's attribute registry, so `gravity` and `minecraft:gravity` both work. Invalid names are logged and skipped. When a player is within that region, the listed attribute modifiers are applied. Attributes are removed when the player leaves the region or when the plugin reloads.
 
@@ -106,7 +128,7 @@ Each key under `regions` corresponds to a WorldGuard region by ID. Attribute nam
 5. Use `/attributioner regions` to list all configured region attributes.
 6. Use `/attributioner debug` to toggle debug logging.
 7. Use `/attributioner info <player>` to view custom modifiers currently applied to a player.
-8. Use `/attributioner timed <player> <attribute> <amount> <operation> <seconds>` to apply a temporary modifier, e.g. from a stream bot over RCON.
+8. Use `/attributioner timed <player> <attribute> <amount> <operation> <seconds>` to apply a temporary modifier, e.g. from a stream bot over RCON, or `/attributioner timed @a <attribute:amount:operation>,... <seconds> silent` from an automated loop.
 9. Use `/attributioner apply` and `/attributioner remove` to add or remove a modifier by hand.
 
 Attributes added by regions use the key prefix `attributioner-<region>` timed modifiers use `attributioner-timed` and manual modifiers use `attributioner-manual`, so anything under `attributioner-` can be safely removed when needed.

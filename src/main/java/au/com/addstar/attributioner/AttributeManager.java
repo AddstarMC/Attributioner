@@ -12,6 +12,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.scheduler.BukkitTask;
 
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -22,7 +23,9 @@ public class AttributeManager {
     public static final String MANUAL_NAMESPACE = "attributioner-manual";
 
     private final Attributioner plugin;
-    private final Map<UUID, Map<Attribute, BukkitTask>> timedTasks = new HashMap<>();
+    // Expiry server tick for each player's timed modifiers, checked once per tick by sweepTimed()
+    private final Map<UUID, Map<Attribute, Long>> timedExpiry = new HashMap<>();
+    private BukkitTask sweepTask;
 
     public AttributeManager(Attributioner plugin) {
         this.plugin = plugin;
@@ -148,13 +151,6 @@ public class AttributeManager {
         if (instance == null) return false;
 
         NamespacedKey key = timedKey(attribute);
-        UUID uuid = player.getUniqueId();
-        Map<Attribute, BukkitTask> tasks = timedTasks.computeIfAbsent(uuid, k -> new HashMap<>());
-
-        BukkitTask previous = tasks.remove(attribute);
-        if (previous != null) {
-            previous.cancel();
-        }
         if (instance.getModifier(key) != null) {
             instance.removeModifier(key);
         }
@@ -162,21 +158,45 @@ public class AttributeManager {
         plugin.debugMsg(String.format("Applied timed %s %s %s to %s for %ds",
                 attribute.getKey(), amount, operation, player.getName(), seconds));
 
-        BukkitTask task = Bukkit.getScheduler().runTaskLater(plugin, () -> {
-            Map<Attribute, BukkitTask> current = timedTasks.get(uuid);
-            if (current != null) {
-                current.remove(attribute);
-                if (current.isEmpty()) {
-                    timedTasks.remove(uuid);
+        timedExpiry.computeIfAbsent(player.getUniqueId(), k -> new HashMap<>())
+                .put(attribute, Bukkit.getCurrentTick() + seconds * 20L);
+        return true;
+    }
+
+    /** Starts the task that removes timed modifiers once their time is up. */
+    public void start() {
+        sweepTask = Bukkit.getScheduler().runTaskTimer(plugin, this::sweepTimed, 1L, 1L);
+    }
+
+    /** Stops the expiry task. */
+    public void stop() {
+        if (sweepTask != null) {
+            sweepTask.cancel();
+            sweepTask = null;
+        }
+    }
+
+    private void sweepTimed() {
+        if (timedExpiry.isEmpty()) return;
+        long now = Bukkit.getCurrentTick();
+        Iterator<Map.Entry<UUID, Map<Attribute, Long>>> players = timedExpiry.entrySet().iterator();
+        while (players.hasNext()) {
+            Map.Entry<UUID, Map<Attribute, Long>> entry = players.next();
+            Player player = Bukkit.getPlayer(entry.getKey());
+            Iterator<Map.Entry<Attribute, Long>> timers = entry.getValue().entrySet().iterator();
+            while (timers.hasNext()) {
+                Map.Entry<Attribute, Long> timer = timers.next();
+                if (timer.getValue() <= now) {
+                    timers.remove();
+                    if (player != null) {
+                        removeTimedModifier(player, timer.getKey());
+                    }
                 }
             }
-            Player online = Bukkit.getPlayer(uuid);
-            if (online != null) {
-                removeTimedModifier(online, attribute);
+            if (entry.getValue().isEmpty()) {
+                players.remove();
             }
-        }, seconds * 20L);
-        tasks.put(attribute, task);
-        return true;
+        }
     }
 
     private void removeTimedModifier(Player player, Attribute attribute) {
@@ -189,36 +209,28 @@ public class AttributeManager {
     }
 
     private void cancelTimed(UUID uuid, Attribute attribute) {
-        Map<Attribute, BukkitTask> tasks = timedTasks.get(uuid);
-        if (tasks == null) return;
-        BukkitTask task = tasks.remove(attribute);
-        if (task != null) {
-            task.cancel();
-        }
-        if (tasks.isEmpty()) {
-            timedTasks.remove(uuid);
+        Map<Attribute, Long> timers = timedExpiry.get(uuid);
+        if (timers == null) return;
+        timers.remove(attribute);
+        if (timers.isEmpty()) {
+            timedExpiry.remove(uuid);
         }
     }
 
-    /** Cancels pending timed tasks for a player without touching their modifiers. */
+    /** Cancels pending timers for a player without touching their modifiers. */
     public void cancelTimed(UUID uuid) {
-        Map<Attribute, BukkitTask> tasks = timedTasks.remove(uuid);
-        if (tasks != null) {
-            tasks.values().forEach(BukkitTask::cancel);
-        }
+        timedExpiry.remove(uuid);
     }
 
-    /** Cancels all pending timed tasks and removes their modifiers from online players. */
+    /** Cancels all pending timers and removes their modifiers from online players. */
     public void clearAllTimed() {
-        for (Map.Entry<UUID, Map<Attribute, BukkitTask>> entry : timedTasks.entrySet()) {
+        for (Map.Entry<UUID, Map<Attribute, Long>> entry : timedExpiry.entrySet()) {
             Player player = Bukkit.getPlayer(entry.getKey());
-            for (Map.Entry<Attribute, BukkitTask> task : entry.getValue().entrySet()) {
-                task.getValue().cancel();
-                if (player != null) {
-                    removeTimedModifier(player, task.getKey());
-                }
+            if (player == null) continue;
+            for (Attribute attribute : entry.getValue().keySet()) {
+                removeTimedModifier(player, attribute);
             }
         }
-        timedTasks.clear();
+        timedExpiry.clear();
     }
 }

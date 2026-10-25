@@ -1,6 +1,7 @@
 package au.com.addstar.attributioner;
 
 import org.bukkit.NamespacedKey;
+import org.bukkit.World;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.attribute.AttributeModifier;
@@ -20,6 +21,7 @@ import au.com.addstar.attributioner.RegionListener;
 
 public class Attributioner extends JavaPlugin implements Listener {
     private final Map<String, Map<Attribute, AttributeModifier>> regionModifiers = new HashMap<>();
+    private final Set<String> timedAllExcludedWorlds = new HashSet<>();
     private boolean debugMode = false;
     private RegionListener regionListener;
     private AttributeManager attributeManager;
@@ -31,6 +33,7 @@ public class Attributioner extends JavaPlugin implements Listener {
 
         AttributeManager manager = new AttributeManager(this);
         this.attributeManager = manager;
+        manager.start();
         getServer().getPluginManager().registerEvents(this, this);
         AttributionerCommand command = new AttributionerCommand(this, manager);
         getCommand("attributioner").setExecutor(command);
@@ -48,6 +51,7 @@ public class Attributioner extends JavaPlugin implements Listener {
             regionListener.stop();
         }
         if (attributeManager != null) {
+            attributeManager.stop();
             attributeManager.clearAllTimed();
         }
     }
@@ -68,6 +72,11 @@ public class Attributioner extends JavaPlugin implements Listener {
 
     public void loadConfig() {
         regionModifiers.clear();
+
+        timedAllExcludedWorlds.clear();
+        for (String world : getConfig().getStringList("timed-all-excluded-worlds")) {
+            timedAllExcludedWorlds.add(world.toLowerCase(Locale.ROOT));
+        }
 
         ConfigurationSection regions = getConfig().getConfigurationSection("regions");
         if (regions == null) {
@@ -111,6 +120,11 @@ public class Attributioner extends JavaPlugin implements Listener {
 
     public Map<String, Map<Attribute, AttributeModifier>> getRegionModifiers() {
         return regionModifiers;
+    }
+
+    /** Whether players in this world are skipped by the all-players target of the timed command. */
+    public boolean isTimedAllExcluded(World world) {
+        return timedAllExcludedWorlds.contains(world.getName().toLowerCase(Locale.ROOT));
     }
 
     @EventHandler

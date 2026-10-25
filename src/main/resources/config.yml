@@ -12,3 +12,7 @@
 #      amount: -0.05
 #      operation: ADD_NUMBER
 #
+
+# Worlds whose players are skipped by the all-players target, e.g. "/attributioner timed @a ...".
+# World names are matched case-insensitively.
+timed-all-excluded-worlds: []
