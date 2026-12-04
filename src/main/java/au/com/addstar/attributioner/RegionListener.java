@@ -63,6 +63,12 @@ public class RegionListener implements Listener, Runnable {
         playerRegions.remove(event.getPlayer().getUniqueId());
     }
 
+    /** Forgets the player's tracked regions and applies modifiers for the ones they are in now. */
+    public void refreshPlayer(Player player) {
+        playerRegions.remove(player.getUniqueId());
+        updatePlayer(player);
+    }
+
     private void updatePlayer(Player player) {
         Set<String> current = getRegions(player);
         Set<String> previous = playerRegions.getOrDefault(player.getUniqueId(), Collections.emptySet());

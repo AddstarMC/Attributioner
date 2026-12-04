@@ -8,7 +8,9 @@ import org.bukkit.attribute.AttributeModifier;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerChangedWorldEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -136,6 +138,23 @@ public class Attributioner extends JavaPlugin implements Listener {
     public void onPlayerQuit(PlayerQuitEvent event) {
         attributeManager.cancelTimed(event.getPlayer().getUniqueId());
         clearAttrModifiers(event.getPlayer());
+    }
+
+    /**
+     * Modifiers don't carry over between worlds. Per-world inventory plugins such as MyWorlds can also
+     * bring back old permanent modifiers from saved player data on a world change, so clear everything
+     * once they have finished, then apply the modifiers for the regions the player is now in.
+     */
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onPlayerChangedWorld(PlayerChangedWorldEvent event) {
+        Player player = event.getPlayer();
+        // MyWorlds loads at MONITOR too, so wait a tick rather than depend on listener order
+        getServer().getScheduler().runTask(this, () -> {
+            if (!player.isOnline()) return;
+            attributeManager.cancelTimed(player.getUniqueId());
+            clearAttrModifiers(player);
+            regionListener.refreshPlayer(player);
+        });
     }
 
     public void clearAttrModifiers(Player player) {

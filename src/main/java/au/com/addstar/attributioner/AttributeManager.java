@@ -18,6 +18,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
+/**
+ * Adds and removes attribute modifiers. Modifiers are always added as transient, so they are never
+ * written to player data and can't be restored later by a relog or a per-world inventory plugin.
+ */
 public class AttributeManager {
     public static final String TIMED_NAMESPACE = "attributioner-timed";
     public static final String MANUAL_NAMESPACE = "attributioner-manual";
@@ -38,7 +42,7 @@ public class AttributeManager {
         for (Map.Entry<Attribute, AttributeModifier> entry : modifiers.entrySet()) {
             AttributeInstance instance = player.getAttribute(entry.getKey());
             if (instance != null && instance.getModifier(entry.getValue().getKey()) == null) {
-                instance.addModifier(entry.getValue());
+                instance.addTransientModifier(entry.getValue());
                 plugin.debugMsg(String.format("Applied %s to %s in region %s",
                         entry.getKey(), player.getName(), regionName));
             }
@@ -82,7 +86,7 @@ public class AttributeManager {
     }
 
     /**
-     * Applies a modifier that stays until removed by command or the usual join/quit/reload cleanup.
+     * Applies a modifier that stays until removed by command or the usual join/quit/world change/reload cleanup.
      * Any existing manual modifier for the same attribute on this player is replaced.
      *
      * @return false if the player does not have the attribute
@@ -96,7 +100,7 @@ public class AttributeManager {
         if (instance.getModifier(key) != null) {
             instance.removeModifier(key);
         }
-        instance.addModifier(new AttributeModifier(key, amount, operation));
+        instance.addTransientModifier(new AttributeModifier(key, amount, operation));
         plugin.debugMsg(String.format("Applied manual %s %s %s to %s",
                 attribute.getKey(), amount, operation, player.getName()));
         return true;
@@ -154,7 +158,7 @@ public class AttributeManager {
         if (instance.getModifier(key) != null) {
             instance.removeModifier(key);
         }
-        instance.addModifier(new AttributeModifier(key, amount, operation));
+        instance.addTransientModifier(new AttributeModifier(key, amount, operation));
         plugin.debugMsg(String.format("Applied timed %s %s %s to %s for %ds",
                 attribute.getKey(), amount, operation, player.getName(), seconds));
 

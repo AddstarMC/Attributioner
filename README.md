@@ -14,6 +14,7 @@ Attributioner is a Paper plugin that manages player attributes. It applies attri
 - `/attributioner timed ...` applies one or more modifiers to a player, or to every online player, for a set number of seconds (see [Timed modifiers](#timed-modifiers)). It can run silently, for automated callers such as boosters (see [Automation](#automation)).
 - `/attributioner apply ...` and `/attributioner remove ...` add and remove modifiers on a player by hand (see [Manual modifiers](#manual-modifiers)).
 - Automatically monitors online players every second to detect WorldGuard region changes.
+- Modifiers are never saved to player data, and are removed when a player changes world, so they can't persist between logins or worlds (see [Persistence](#persistence)).
 
 ## Commands
 
@@ -49,7 +50,7 @@ Running `/attributioner` with no arguments, or with an unknown subcommand, lists
 ```
 
 - `<player>` must be online and is matched by exact name.
-- `@a` targets every online player except those in a world listed in `timed-all-excluded-worlds` (see [Configuration](#configuration)). It can't clash with a player name, since names can't contain `@`. If nobody is online, or everyone online is in an excluded world, the command does nothing and is not treated as an error. A player who moves into an excluded world keeps any modifier they already have until it times out.
+- `@a` targets every online player except those in a world listed in `timed-all-excluded-worlds` (see [Configuration](#configuration)). It can't clash with a player name, since names can't contain `@`. If nobody is online, or everyone online is in an excluded world, the command does nothing and is not treated as an error. A player who moves into an excluded world loses any modifier they already have, as with any world change.
 - `<attribute>` is looked up in Paper's attribute registry and accepts either `scale` or `minecraft:scale`.
 - `<amount>` is any finite number.
 - `<operation>` is one of `ADD_NUMBER`, `ADD_SCALAR` or `MULTIPLY_SCALAR_1`.
@@ -60,7 +61,7 @@ The second form takes a comma-separated list of `attribute:amount:operation` ent
 
 Each attribute in either form behaves the same way. The modifier uses the key `attributioner-timed:<attribute>` (for example `attributioner-timed:scale`) and is removed once the time is up. Running the command again for the same player and attribute replaces the existing modifier and restarts the timer, so repeated triggers extend the effect rather than stacking. Different attributes have independent timers.
 
-Expiry times are kept in memory and checked by a single task that runs once per tick, rather than a scheduled task per modifier. Pending timers are cancelled when the player quits, on `/attributioner reload`, when the plugin is disabled, and by `/attributioner remove`. Because the key is under the `attributioner-` prefix, the existing join, quit and reload cleanup also removes it, so a crash part way through a timer can't leave a player modified after they rejoin.
+Expiry times are kept in memory and checked by a single task that runs once per tick, rather than a scheduled task per modifier. Pending timers are cancelled when the player quits or changes world, on `/attributioner reload`, when the plugin is disabled, and by `/attributioner remove`. The modifier is never saved to player data, so a crash part way through a timer can't leave a player modified after they rejoin.
 
 ### Automation
 
@@ -81,11 +82,17 @@ Each run replaces the modifier and restarts its 5 second timer, so it stays on w
 /attributioner remove add5tar scale
 ```
 
-`apply` takes the same arguments as `timed`, without `<seconds>`. The modifier uses the key `attributioner-manual:<attribute>` and stays until it is removed. Applying the same attribute again replaces the existing manual modifier rather than stacking.
+`apply` takes the same arguments as `timed`, without `<seconds>`. The modifier uses the key `attributioner-manual:<attribute>` and stays until it is removed or the player changes world or quits. Applying the same attribute again replaces the existing manual modifier rather than stacking.
 
 `remove` removes the player's manual and timed modifiers for the given attribute and cancels any pending timer for it. `all` does the same for every attribute. With `@a` in place of a player name it does this for every online player; `timed-all-excluded-worlds` is not applied to `remove`. Region modifiers are never touched by `remove`, since they are managed by the region tracking. Tab completion for `remove` only suggests attributes the player currently has manual or timed modifiers on.
 
-Manual and timed modifiers have separate keys, so a manual and a timed modifier on the same attribute both apply at once. Manual modifiers are not persistent: like every `attributioner-*` modifier, they are removed when the player quits or joins and on `/attributioner reload`.
+Manual and timed modifiers have separate keys, so a manual and a timed modifier on the same attribute both apply at once. Manual modifiers are not persistent: like every `attributioner-*` modifier, they are removed when the player quits, joins or changes world and on `/attributioner reload`.
+
+## Persistence
+
+All modifiers are added as transient modifiers, which the server does not write to player data. Older versions used permanent modifiers, which are saved. Plugins that keep separate player data per world, such as MyWorlds with `useWorldInventories`, could save one when a player left a world and restore it when they came back, after its timer had already run out.
+
+One tick after a player changes world, every `attributioner-*` modifier on them is removed, including any old permanent ones restored from player data, and their pending timers are cancelled. This includes moving between a world and its Nether or End. Modifiers for the regions they are now in are then applied. A booster that re-runs `timed` on a loop applies its modifiers again on its next run.
 
 ## Building
 
